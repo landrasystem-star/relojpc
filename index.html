@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Reloj PiP - Verdadero Picture-in-Picture</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #1a1a2e, #16213e);
+            color: white;
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding: 20px;
+        }
+        
+        .reloj-container {
+            background: linear-gradient(135deg, #0f0c29, #302b63, #24243e);
+            border-radius: 30px;
+            padding: 30px;
+            text-align: center;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.5);
+            max-width: 500px;
+            width: 100%;
+        }
+        
+        .hora {
+            font-size: 4rem;
+            font-weight: bold;
+            font-family: 'Courier New', monospace;
+            text-shadow: 0 0 20px cyan;
+            letter-spacing: 5px;
+            margin: 20px 0;
+        }
+        
+        .fecha {
+            font-size: 1rem;
+            opacity: 0.8;
+            margin-bottom: 15px;
+        }
+        
+        .estado {
+            background: rgba(0,0,0,0.5);
+            padding: 10px;
+            border-radius: 15px;
+            margin: 15px 0;
+            font-size: 0.9rem;
+        }
+        
+        .botones {
+            display: flex;
+            gap: 15px;
+            justify-content: center;
+            flex-wrap: wrap;
+            margin-top: 20px;
+        }
+        
+        button {
+            background: linear-gradient(135deg, #667eea, #764ba2);
+            border: none;
+            color: white;
+            padding: 12px 24px;
+            font-size: 1rem;
+            border-radius: 50px;
+            cursor: pointer;
+            transition: transform 0.2s;
+            font-weight: bold;
+        }
+        
+        button:hover {
+            transform: scale(1.05);
+        }
+        
+        .btn-pip {
+            background: linear-gradient(135deg, #f093fb, #f5576c);
+        }
+        
+        .btn-hablar {
+            background: linear-gradient(135deg, #4facfe, #00f2fe);
+        }
+        
+        .btn-cerrar {
+            background: linear-gradient(135deg, #eb5757, #c0392b);
+        }
+        
+        .selector-intervalo {
+            margin: 15px 0;
+        }
+        
+        .selector-intervalo select {
+            background: rgba(0,0,0,0.6);
+            color: white;
+            border: 1px solid rgba(255,255,255,0.3);
+            padding: 8px 15px;
+            border-radius: 25px;
+            cursor: pointer;
+        }
+        
+        .voz-controls {
+            display: flex;
+            gap: 10px;
+            justify-content: center;
+            margin-top: 10px;
+            flex-wrap: wrap;
+        }
+        
+        .voz-controls button {
+            padding: 5px 12px;
+            font-size: 0.8rem;
+        }
+        
+        .info {
+            margin-top: 20px;
+            font-size: 0.8rem;
+            opacity: 0.7;
+        }
+        
+        .pip-status {
+            background: rgba(0,0,0,0.5);
+            padding: 8px;
+            border-radius: 15px;
+            margin-top: 15px;
+            font-size: 0.8rem;
+        }
+        
+        .pip-status.activo {
+            background: #27ae60;
+            color: white;
+        }
+        
+        /* Elemento oculto para PiP */
+        #pipCanvas {
+            position: fixed;
+            top: -9999px;
+            left: -9999px;
+            width: 400px;
+            height: 300px;
+        }
+        
+        #pipVideo {
+            position: fixed;
+            top: -9999px;
+            left: -9999px;
+        }
+    </style>
+</head>
+<body>
+    <div class="reloj-container">
+        <h1>🗣️ Reloj Parlante PiP</h1>
+        <div class="hora" id="horaPantalla">--:--:--</div>
+        <div class="fecha" id="fechaPantalla"></div>
+        <div class="estado" id="estado">✅ Reloj activo</div>
+        
+        <div class="selector-intervalo">
+            <label>⏰ Intervalo de voz:</label>
+            <select id="intervaloSelect">
+                <option value="0">Manual (solo botón)</option>
+                <option value="15">Cada 15 minutos</option>
+                <option value="30">Cada 30 minutos</option>
+                <option value="60" selected>Cada 1 hora</option>
+            </select>
+        </div>
+        
+        <div class="botones">
+            <button class="btn-pip" id="pipBtn">📺 PiP: Fijar en pantalla</button>
+            <button class="btn-hablar" id="hablarBtn">🔊 Decir hora ahora</button>
+        </div>
+        
+        <div class="voz-controls">
+            <button id="vozMasRapida">⚡ Más rápida</button>
+            <button id="vozMasLenta">🐢 Más lenta</button>
+            <button id="vozReset">🔄 Reset</button>
+        </div>
+        
+        <div class="pip-status" id="pipStatus">
+            🔘 PiP no activado
+        </div>
+        
+        <div class="info">
+            💡 El PiP se fija SOBRE TODAS las ventanas (como el modo flotante de YouTube)<br>
+            🎤 No desaparece al cambiar de aplicación o minimizar el navegador
+        </div>
+    </div>
+
+    <!-- Canvas oculto para dibujar el reloj -->
+    <canvas id="pipCanvas" width="400" height="300"></canvas>
+    <!-- Video oculto para el PiP -->
+    <video id="pipVideo" autoplay muted playsinline></video>
+
+    <script>
+        // ========== VARIABLES ==========
+        let intervaloMinutos = 60;
+        let ultimaHoraHabla = -1;
+        let velocidadVoz = 0.9;
+        let pipActivo = false;
+        let pipWindow = null;
+        let streamActual = null;
+        
+        const horaPantalla = document.getElementById('horaPantalla');
+        const fechaPantalla = document.getElementById('fechaPantalla');
+        const estadoDiv = document.getElementById('estado');
+        const intervaloSelect = document.getElementById('intervaloSelect');
+        const pipStatus = document.getElementById('pipStatus');
+        const pipBtn = document.getElementById('pipBtn');
+        
+        const pipCanvas = document.getElementById('pipCanvas');
+        const ctx = pipCanvas.getContext('2d');
+        const pipVideo = document.getElementById('pipVideo');
+        
+        // ========== DIBUJAR CANVAS PARA PIP ==========
+        function dibujarCanvas() {
+            const ahora = new Date();
+            const horas = ahora.getHours().toString().padStart(2, '0');
+            const minutos = ahora.getMinutes().toString().padStart(2, '0');
+            const segundos = ahora.getSeconds().toString().padStart(2, '0');
+            const horaStr = `${horas}:${minutos}:${segundos}`;
+            
+            // Fondo degradado
+            const grad = ctx.createLinearGradient(0, 0, pipCanvas.width, pipCanvas.height);
+            grad.addColorStop(0, '#0f0c29');
+            grad.addColorStop(1, '#302b63');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, pipCanvas.width, pipCanvas.height);
+            
+            // Borde decorativo
+            ctx.strokeStyle = '#667eea';
+            ctx.lineWidth = 3;
+            ctx.strokeRect(5, 5, pipCanvas.width - 10, pipCanvas.height - 10);
+            
+            // Título
+            ctx.fillStyle = '#ffffff';
+            ctx.font = 'bold 18px "Segoe UI"';
+            ctx.textAlign = 'center';
+            ctx.fillText('🕐 RELOJ PARLANTE', pipCanvas.width/2, 40);
+            
+            // Hora grande
+            ctx.font = 'bold 56px "Courier New"';
+            ctx.fillStyle = '#00ffcc';
+            ctx.shadowBlur = 10;
+            ctx.shadowColor = '#00ffcc';
+            ctx.fillText(horaStr, pipCanvas.width/2, 130);
+            ctx.shadowBlur = 0;
+            
+            // Fecha
+            ctx.font = '14px "Segoe UI"';
+            ctx.fillStyle = '#cccccc';
+            const fechaStr = ahora.toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' });
+            ctx.fillText(fechaStr, pipCanvas.width/2, 170);
+            
+            // Intervalo actual
+            ctx.font = '12px "Segoe UI"';
+            ctx.fillStyle = '#f093fb';
+            let textoIntervalo = '';
+            switch(intervaloMinutos) {
+                case 0: textoIntervalo = 'Modo: Manual'; break;
+                case 15: textoIntervalo = 'Cada 15 min'; break;
+                case 30: textoIntervalo = 'Cada 30 min'; break;
+                case 60: textoIntervalo = 'Cada 1 hora'; break;
+            }
+            ctx.fillText(textoIntervalo, pipCanvas.width/2, 200);
+            
+            // Velocidad de voz
+            ctx.font = '10px "Segoe UI"';
+            ctx.fillStyle = '#888888';
+            ctx.fillText(`🎤 Velocidad: ${velocidadVoz.toFixed(1)}x`, pipCanvas.width/2, 230);
+            
+            // Pie
+            ctx.font = '10px "Segoe UI"';
+            ctx.fillStyle = '#666666';
+            ctx.fillText('Dice la hora automáticamente', pipCanvas.width/2, 265);
+        }
+        
+        // Actualizar canvas cada segundo
+        let intervaloCanvas = null;
+        function iniciarCanvas() {
+            if (intervaloCanvas) clearInterval(intervaloCanvas);
+            intervaloCanvas = setInterval(() => {
+                dibujarCanvas();
+                
+                // Actualizar stream si está activo el PiP
+                if (pipActivo && streamActual) {
+                    try {
+                        // El stream ya está capturando el canvas automáticamente
+                    } catch(e) {}
+                }
+            }, 1000);
+            dibujarCanvas();
+        }
+        
+        // ========== FUNCIONES DEL RELOJ ==========
+        function formatearHora(date) {
+            return date.toLocaleTimeString('es-ES', { hour12: false });
+        }
+        
+        function formatearFecha(date) {
+            return date.toLocaleDateString('es-ES', { 
+                weekday: 'long', 
+                day: 'numeric', 
+                month: 'long' 
+            });
+        }
+        
+        function obtenerTextoHora() {
+            const ahora = new Date();
+            let horas = ahora.getHours();
+            let minutos = ahora.getMinutes();
+            
+            let hora12 = horas % 12;
+            if (hora12 === 0) hora12 = 12;
+            
+            if (minutos === 0) {
+                return `${hora12} en punto`;
+            } else if (minutos === 15) {
+                return `${hora12} y cuarto`;
+            } else if (minutos === 30) {
+                return `${hora12} y media`;
+            } else if (minutos === 45) {
+                let siguienteHora = (horas + 1) % 12;
+                if (siguienteHora === 0) siguienteHora = 12;
+                return `un cuarto para las ${siguienteHora}`;
+            } else {
+                return `${hora12} y ${minutos} minutos`;
+            }
+        }
+        
+        function decirHora() {
+            if (!('speechSynthesis' in window)) return;
+            
+            const textoHora = obtenerTextoHora();
+            window.speechSynthesis.cancel();
+            
+            const utterance = new SpeechSynthesisUtterance(textoHora);
+            utterance.lang = 'es-ES';
+            utterance.rate = velocidadVoz;
+            
+            estadoDiv.innerText = `🗣️ "${textoHora}"`;
+            
+            utterance.onend = () => {
+                setTimeout(() => {
+                    if (estadoDiv.innerText.includes(textoHora)) {
+                        estadoDiv.innerText = "✅ Reloj activo";
+                    }
+                }, 2000);
+            };
+            
+            window.speechSynthesis.speak(utterance);
+        }
+        
+        function actualizarReloj() {
+            const ahora = new Date();
+            horaPantalla.innerText = formatearHora(ahora);
+            fechaPantalla.innerText = formatearFecha(ahora);
+        }
+        
+        function comprobarYHablar() {
+            if (intervaloMinutos === 0) return;
+            
+            const ahora = new Date();
+            const minutosActuales = ahora.getMinutes();
+            
+            let debeHablar = false;
+            switch(intervaloMinutos) {
+                case 15: debeHablar = [0, 15, 30, 45].includes(minutosActuales); break;
+                case 30: debeHablar = [0, 30].includes(minutosActuales); break;
+                case 60: debeHablar = minutosActuales === 0; break;
+            }
+            
+            const segundosActuales = ahora.getSeconds();
+            if (debeHablar && segundosActuales === 0 && minutosActuales !== ultimaHoraHabla) {
+                decirHora();
+                ultimaHoraHabla = minutosActuales;
+            }
+        }
+        
+        // ========== PICTURE-IN-PICTURE NATIVO ==========
+        async function activarPiP() {
+            if (pipActivo) {
+                // Cerrar PiP
+                if (pipWindow) {
+                    pipWindow.close();
+                }
+                if (streamActual) {
+                    streamActual.getTracks().forEach(track => track.stop());
+                    streamActual = null;
+                }
+                pipVideo.srcObject = null;
+                pipActivo = false;
+                pipStatus.innerHTML = "🔘 PiP cerrado";
+                pipStatus.className = "pip-status";
+                pipBtn.innerHTML = "📺 PiP: Fijar en pantalla";
+                estadoDiv.innerText = "✅ PiP cerrado";
+                return;
+            }
+            
+            try {
+                // Asegurar que el canvas tenga el tamaño correcto
+                pipCanvas.width = 400;
+                pipCanvas.height = 300;
+                dibujarCanvas();
+                
+                // Capturar el canvas como stream
+                const stream = pipCanvas.captureStream(30);
+                streamActual = stream;
+                
+                // Asignar al video
+                pipVideo.srcObject = stream;
+                await pipVideo.play();
+                
+                // Activar PiP en el video
+                pipWindow = await pipVideo.requestPictureInPicture();
+                
+                pipActivo = true;
+                pipStatus.innerHTML = "✅ PiP ACTIVADO - Ventana fijada sobre TODAS las aplicaciones";
+                pipStatus.className = "pip-status activo";
+                pipBtn.innerHTML = "❌ Cerrar PiP";
+                estadoDiv.innerText = "✅ PiP activado - No desaparecerá";
+                
+                // Detectar cierre manual del PiP
+                pipWindow.addEventListener('leavepictureinpicture', () => {
+                    if (pipActivo) {
+                        pipActivo = false;
+                        if (streamActual) {
+                            streamActual.getTracks().forEach(track => track.stop());
+                            streamActual = null;
+                        }
+                        pipVideo.srcObject = null;
+                        pipStatus.innerHTML = "🔘 PiP cerrado";
+                        pipStatus.className = "pip-status";
+                        pipBtn.innerHTML = "📺 PiP: Fijar en pantalla";
+                        estadoDiv.innerText = "✅ PiP cerrado manualmente";
+                    }
+                });
+                
+            } catch (error) {
+                console.error("Error PiP:", error);
+                estadoDiv.innerText = "❌ Error al activar PiP: " + error.message;
+                pipStatus.innerHTML = "❌ Error: " + error.message;
+                pipActivo = false;
+            }
+        }
+        
+        // ========== EVENTOS ==========
+        document.getElementById('vozMasRapida').addEventListener('click', () => {
+            velocidadVoz = Math.min(velocidadVoz + 0.2, 2);
+            estadoDiv.innerText = `⚡ Velocidad: ${velocidadVoz.toFixed(1)}`;
+        });
+        
+        document.getElementById('vozMasLenta').addEventListener('click', () => {
+            velocidadVoz = Math.max(velocidadVoz - 0.2, 0.5);
+            estadoDiv.innerText = `🐢 Velocidad: ${velocidadVoz.toFixed(1)}`;
+        });
+        
+        document.getElementById('vozReset').addEventListener('click', () => {
+            velocidadVoz = 0.9;
+            estadoDiv.innerText = `🔄 Velocidad restablecida`;
+        });
+        
+        document.getElementById('hablarBtn').addEventListener('click', () => {
+            decirHora();
+        });
+        
+        pipBtn.addEventListener('click', activarPiP);
+        
+        intervaloSelect.addEventListener('change', (e) => {
+            intervaloMinutos = parseInt(e.target.value);
+            ultimaHoraHabla = -1;
+            let texto = "";
+            switch(intervaloMinutos) {
+                case 0: texto = "Manual"; break;
+                case 15: texto = "Cada 15 min"; break;
+                case 30: texto = "Cada 30 min"; break;
+                case 60: texto = "Cada 1 hora"; break;
+            }
+            estadoDiv.innerText = `⏰ Intervalo: ${texto}`;
+        });
+        
+        // ========== INICIALIZAR ==========
+        iniciarCanvas();
+        setInterval(() => {
+            actualizarReloj();
+            comprobarYHablar();
+        }, 1000);
+        actualizarReloj();
+        
+        // Pre-cargar voz
+        if ('speechSynthesis' in window) {
+            const silent = new SpeechSynthesisUtterance('');
+            silent.volume = 0;
+            window.speechSynthesis.speak(silent);
+        }
+        
+        // Verificar compatibilidad PiP
+        if (!('pictureInPictureEnabled' in document)) {
+            pipBtn.disabled = true;
+            pipBtn.style.opacity = "0.5";
+            pipStatus.innerHTML = "⚠️ PiP no compatible con este navegador. Usa Chrome, Edge u Opera.";
+        }
+    </script>
+</body>
+</html>
